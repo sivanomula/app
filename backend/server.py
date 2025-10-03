@@ -133,6 +133,11 @@ def calculate_birthday_countdown(birthday_str: str) -> tuple[int, bool]:
     days_until = (next_birthday - today).days
     return days_until, is_birthday_today
 
+# Test Routes
+@api_router.get("/")
+async def root():
+    return {"message": "Memory Jar API is running! ✨"}
+
 # Authentication Routes
 @api_router.post("/auth/login", response_model=LoginResponse)
 async def login(request: LoginRequest):
