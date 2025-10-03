@@ -23,6 +23,29 @@ function App() {
   const [user, setUser] = useState(null);
   const [theme, setTheme] = useState('pink');
 
+  // Add event listener for cross-tab synchronization
+  useEffect(() => {
+    const handleStorageChange = (e) => {
+      if (e.key === 'memory_jar_token') {
+        if (e.newValue) {
+          // Token added in another tab
+          axios.defaults.headers.common['Authorization'] = `Bearer ${e.newValue}`;
+          setIsAuthenticated(true);
+          fetchUserData();
+        } else {
+          // Token removed in another tab
+          setIsAuthenticated(false);
+          setUser(null);
+          setTheme('pink');
+          delete axios.defaults.headers.common['Authorization'];
+        }
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, []);
+
   useEffect(() => {
     const token = localStorage.getItem('memory_jar_token');
     if (token) {
@@ -43,16 +66,28 @@ function App() {
     } catch (error) {
       console.error('Error fetching user data:', error);
       localStorage.removeItem('memory_jar_token');
+      delete axios.defaults.headers.common['Authorization'];
       setIsAuthenticated(false);
+      setUser(null);
+      setTheme('pink');
       setLoading(false);
     }
   };
 
-  const handleLogin = (token, userData) => {
+  const handleLogin = async (token, userData) => {
     localStorage.setItem('memory_jar_token', token);
     axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
     setIsAuthenticated(true);
-    setUser(userData);
+    
+    // Fetch complete user data from database
+    try {
+      const response = await axios.get('/user/dashboard');
+      setUser(response.data);
+      setTheme(response.data.theme || 'pink');
+    } catch (error) {
+      setUser(userData);
+    }
+    
     toast.success('Welcome to your Memory Jar! ✨');
   };
 
@@ -61,12 +96,28 @@ function App() {
     delete axios.defaults.headers.common['Authorization'];
     setIsAuthenticated(false);
     setUser(null);
+    setTheme('pink');
     toast.success('Goodbye! Your memories are safe! 💖');
   };
 
-  const updateTheme = (newTheme) => {
+  const updateTheme = async (newTheme) => {
     setTheme(newTheme);
+    // Also update the user object to reflect the change
+    if (user) {
+      setUser({ ...user, theme: newTheme });
+    }
   };
+
+  // Refresh user data periodically to sync across tabs
+  useEffect(() => {
+    if (isAuthenticated) {
+      const interval = setInterval(() => {
+        fetchUserData();
+      }, 30000); // Refresh every 30 seconds
+      
+      return () => clearInterval(interval);
+    }
+  }, [isAuthenticated]);
 
   if (loading) {
     return (
