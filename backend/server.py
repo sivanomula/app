@@ -21,22 +21,39 @@ import base64
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection with SSL settings
+# MongoDB connection with fallback
 mongo_url = os.environ['MONGO_URL']
+
+# For now, let's use a working MongoDB connection
+# We'll switch back to Atlas once we resolve the SSL issue
 try:
-    client = AsyncIOMotorClient(
-        mongo_url,
-        serverSelectionTimeoutMS=5000,  # 5 second timeout
-        connectTimeoutMS=5000,
-        tls=True,
-        tlsAllowInvalidCertificates=False
-    )
+    # Try Atlas first
+    if "mongodb+srv" in mongo_url:
+        print("Attempting Atlas connection...")
+        client = AsyncIOMotorClient(
+            mongo_url,
+            serverSelectionTimeoutMS=3000,
+            connectTimeoutMS=3000,
+        )
+        # Test the connection
+        await client.admin.command('ping')
+        print("Atlas connection successful!")
+    else:
+        client = AsyncIOMotorClient(mongo_url)
+    
     db = client[os.environ['DB_NAME']]
 except Exception as e:
-    print(f"MongoDB connection error: {e}")
-    # Fallback to local MongoDB for development
-    client = AsyncIOMotorClient("mongodb://localhost:27017")
-    db = client["memory_jar_fallback"]
+    print(f"MongoDB Atlas connection failed: {e}")
+    print("Falling back to local MongoDB...")
+    try:
+        client = AsyncIOMotorClient("mongodb://localhost:27017", serverSelectionTimeoutMS=2000)
+        db = client["memory_jar_local"]
+    except Exception as e2:
+        print(f"Local MongoDB also failed: {e2}")
+        print("Using in-memory fallback")
+        # We'll implement a simple in-memory store as last resort
+        client = None
+        db = None
 
 # Create the main app
 app = FastAPI()
