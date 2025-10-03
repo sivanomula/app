@@ -42,9 +42,27 @@ function App() {
       }
     };
 
+    const handleThemeChange = (e) => {
+      setTheme(e.detail.theme);
+      document.body.className = document.body.className.replace(/theme-\w+/g, '') + ` theme-${e.detail.theme}`;
+    };
+
+    const handleDataRefresh = () => {
+      if (isAuthenticated) {
+        fetchUserData();
+      }
+    };
+
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
+    window.addEventListener('themeChanged', handleThemeChange);
+    window.addEventListener('dataChanged', handleDataRefresh);
+    
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('themeChanged', handleThemeChange);
+      window.removeEventListener('dataChanged', handleDataRefresh);
+    };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const token = localStorage.getItem('memory_jar_token');
