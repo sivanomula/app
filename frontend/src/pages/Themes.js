@@ -68,6 +68,9 @@ const Themes = ({ currentTheme, onThemeChange }) => {
       // Apply theme immediately to body
       document.body.className = document.body.className.replace(/theme-\w+/g, '') + ` theme-${themeId}`;
       
+      // Store theme change event for cross-tab sync
+      window.dispatchEvent(new CustomEvent('themeChanged', { detail: { theme: themeId } }));
+      
       toast.success(`Switched to ${themes.find(t => t.id === themeId)?.name}! ✨`);
     } catch (error) {
       console.error('Error updating theme:', error);
