@@ -7,19 +7,20 @@ import axios from 'axios';
 import { Heart, Sparkles } from 'lucide-react';
 
 const LoginPage = ({ onLogin }) => {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!password.trim()) {
-      toast.error('Please enter your special password');
+    if (!username.trim() || !password.trim()) {
+      toast.error('Please enter both username and password');
       return;
     }
 
     setLoading(true);
     try {
-      const response = await axios.post('/auth/login', { password });
+      const response = await axios.post('/auth/login', { username, password });
       const { token, user_id, birthday_countdown, is_birthday_today } = response.data;
       
       onLogin(token, {
@@ -29,7 +30,11 @@ const LoginPage = ({ onLogin }) => {
       });
     } catch (error) {
       console.error('Login error:', error);
-      toast.error('Hmm, that doesn\'t seem right. Try again! 💖');
+      if (error.response?.status === 401) {
+        toast.error('Invalid username or password. Try again! 💖');
+      } else {
+        toast.error('Something went wrong. Please try again! 💖');
+      }
     } finally {
       setLoading(false);
     }
