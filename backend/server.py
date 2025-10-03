@@ -143,17 +143,17 @@ async def root():
 # Authentication Routes
 @api_router.post("/auth/login", response_model=LoginResponse)
 async def login(request: LoginRequest):
-    # For this gift app, we'll use a special password: "memories2024"
-    if request.password != "memories2024":
-        raise HTTPException(status_code=401, detail="Invalid password")
+    if not request.username.strip() or not request.password.strip():
+        raise HTTPException(status_code=400, detail="Username and password are required")
     
     # Check if user exists
-    user = await db.users.find_one({"password_hash": hash_password(request.password)})
+    user = await db.users.find_one({"username": request.username.lower()})
     
     if not user:
-        # Create new user on first login
+        # Create new user with provided credentials
         user_data = {
             "id": str(uuid.uuid4()),
+            "username": request.username.lower(),
             "password_hash": hash_password(request.password),
             "birthday": "08/23/2013",
             "created_at": datetime.now(timezone.utc),
@@ -162,6 +162,10 @@ async def login(request: LoginRequest):
         }
         await db.users.insert_one(user_data)
         user = user_data
+    else:
+        # Validate password for existing user
+        if user["password_hash"] != hash_password(request.password):
+            raise HTTPException(status_code=401, detail="Invalid username or password")
     
     token = create_token(user["id"])
     days_until, is_birthday = calculate_birthday_countdown(user["birthday"])
