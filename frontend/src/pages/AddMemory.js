@@ -151,6 +151,10 @@ const AddMemory = ({ user }) => {
       
       setSelectedEmojis([]);
       setIsPrivate(false);
+      
+      // Notify other tabs that data has changed
+      window.dispatchEvent(new CustomEvent('dataChanged'));
+      
     } catch (error) {
       console.error('Error saving memory:', error);
       toast.error('Failed to save memory. Please try again.');
