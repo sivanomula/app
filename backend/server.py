@@ -46,6 +46,7 @@ JWT_SECRET = "memory_jar_secret_key_2024"
 # Models
 class User(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    username: str
     password_hash: str
     birthday: str  # "08/23/2013"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -53,6 +54,7 @@ class User(BaseModel):
     total_memories_count: int = 0
 
 class LoginRequest(BaseModel):
+    username: str
     password: str
 
 class LoginResponse(BaseModel):
