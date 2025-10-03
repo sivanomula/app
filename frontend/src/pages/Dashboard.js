@@ -32,6 +32,14 @@ const Dashboard = ({ user, onLogout }) => {
 
   useEffect(() => {
     fetchDashboardData();
+    
+    // Add event listener for focus to refresh data when switching tabs
+    const handleFocus = () => {
+      fetchDashboardData();
+    };
+    
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, []);
 
   const fetchDashboardData = async () => {
