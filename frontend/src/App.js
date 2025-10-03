@@ -1,52 +1,136 @@
-import { useEffect } from "react";
-import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
+import React, { useState, useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import axios from 'axios';
+import { Toaster } from '@/components/ui/sonner';
+import { toast } from 'sonner';
+import LoginPage from './pages/LoginPage';
+import Dashboard from './pages/Dashboard';
+import AddMemory from './pages/AddMemory';
+import Gallery from './pages/Gallery';
+import PrivateJournal from './pages/PrivateJournal';
+import Themes from './pages/Themes';
+import './App.css';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
-const Home = () => {
-  const helloWorldApi = async () => {
+// Set up axios defaults
+axios.defaults.baseURL = API;
+
+function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(null);
+  const [theme, setTheme] = useState('pink');
+
+  useEffect(() => {
+    const token = localStorage.getItem('memory_jar_token');
+    if (token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      setIsAuthenticated(true);
+      fetchUserData();
+    } else {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchUserData = async () => {
     try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
+      const response = await axios.get('/user/dashboard');
+      setUser(response.data);
+      setTheme(response.data.theme || 'pink');
+      setLoading(false);
+    } catch (error) {
+      console.error('Error fetching user data:', error);
+      localStorage.removeItem('memory_jar_token');
+      setIsAuthenticated(false);
+      setLoading(false);
     }
   };
 
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
+  const handleLogin = (token, userData) => {
+    localStorage.setItem('memory_jar_token', token);
+    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    setIsAuthenticated(true);
+    setUser(userData);
+    toast.success('Welcome to your Memory Jar! ✨');
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('memory_jar_token');
+    delete axios.defaults.headers.common['Authorization'];
+    setIsAuthenticated(false);
+    setUser(null);
+    toast.success('Goodbye! Your memories are safe! 💖');
+  };
+
+  const updateTheme = (newTheme) => {
+    setTheme(newTheme);
+  };
+
+  if (loading) {
+    return (
+      <div className={`min-h-screen flex items-center justify-center theme-${theme}`}>
+        <div className="animate-spin rounded-full h-12 w-12 border-4 border-pink-200 border-t-pink-500"></div>
+      </div>
+    );
+  }
 
   return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
-};
-
-function App() {
-  return (
-    <div className="App">
-      <BrowserRouter>
+    <div className={`min-h-screen theme-${theme}`}>
+      <Router>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          <Route 
+            path="/login" 
+            element={
+              !isAuthenticated ? 
+                <LoginPage onLogin={handleLogin} /> : 
+                <Navigate to="/" replace />
+            } 
+          />
+          <Route 
+            path="/" 
+            element={
+              isAuthenticated ? 
+                <Dashboard user={user} onLogout={handleLogout} /> : 
+                <Navigate to="/login" replace />
+            } 
+          />
+          <Route 
+            path="/add-memory" 
+            element={
+              isAuthenticated ? 
+                <AddMemory user={user} /> : 
+                <Navigate to="/login" replace />
+            } 
+          />
+          <Route 
+            path="/gallery" 
+            element={
+              isAuthenticated ? 
+                <Gallery user={user} /> : 
+                <Navigate to="/login" replace />
+            } 
+          />
+          <Route 
+            path="/journal" 
+            element={
+              isAuthenticated ? 
+                <PrivateJournal user={user} /> : 
+                <Navigate to="/login" replace />
+            } 
+          />
+          <Route 
+            path="/themes" 
+            element={
+              isAuthenticated ? 
+                <Themes currentTheme={theme} onThemeChange={updateTheme} /> : 
+                <Navigate to="/login" replace />
+            } 
+          />
         </Routes>
-      </BrowserRouter>
+      </Router>
+      <Toaster position="top-center" richColors />
     </div>
   );
 }

@@ -1,4 +1,6 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -6,10 +8,15 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
 import uuid
-from datetime import datetime
-
+from datetime import datetime, timezone, date
+import hashlib
+import jwt
+import shutil
+from PIL import Image
+import io
+import base64
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -19,40 +26,310 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
+# Create the main app
 app = FastAPI()
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+# Create upload directories
+UPLOAD_DIR = Path("uploads")
+UPLOAD_DIR.mkdir(exist_ok=True)
+(UPLOAD_DIR / "photos").mkdir(exist_ok=True)
+(UPLOAD_DIR / "audio").mkdir(exist_ok=True)
 
-# Define Models
-class StatusCheck(BaseModel):
+# Mount static files
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+# Security
+security = HTTPBearer()
+JWT_SECRET = "memory_jar_secret_key_2024"
+
+# Models
+class User(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    password_hash: str
+    birthday: str  # "08/23/2013"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    theme_preference: str = "pink"
+    total_memories_count: int = 0
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class LoginRequest(BaseModel):
+    password: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+class LoginResponse(BaseModel):
+    token: str
+    user_id: str
+    birthday_countdown: int
+    is_birthday_today: bool
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+class Memory(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    type: str  # "text", "photo", "voice"
+    content: Optional[str] = None  # text content
+    file_path: Optional[str] = None  # for photos/audio
+    emoji_tags: List[str] = []
+    is_private: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+class MemoryCreate(BaseModel):
+    type: str
+    content: Optional[str] = None
+    emoji_tags: List[str] = []
+    is_private: bool = False
 
-# Include the router in the main app
+class JournalEntry(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    content: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class JournalCreate(BaseModel):
+    content: str
+    pin: str
+
+class ThemeUpdate(BaseModel):
+    theme: str
+
+class PinVerify(BaseModel):
+    pin: str
+
+# Helper functions
+def hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def create_token(user_id: str) -> str:
+    return jwt.encode({"user_id": user_id}, JWT_SECRET, algorithm="HS256")
+
+def verify_token(token: str) -> str:
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        return payload["user_id"]
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    user_id = verify_token(credentials.credentials)
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return User(**user)
+
+def calculate_birthday_countdown(birthday_str: str) -> tuple[int, bool]:
+    """Returns (days_until_birthday, is_birthday_today)"""
+    month, day, year = birthday_str.split("/")
+    birth_date = date(int(year), int(month), int(day))
+    today = date.today()
+    
+    # Check if today is birthday
+    is_birthday_today = (today.month == birth_date.month and today.day == birth_date.day)
+    
+    # Calculate next birthday
+    this_year_birthday = date(today.year, birth_date.month, birth_date.day)
+    if this_year_birthday < today:
+        next_birthday = date(today.year + 1, birth_date.month, birth_date.day)
+    else:
+        next_birthday = this_year_birthday
+    
+    days_until = (next_birthday - today).days
+    return days_until, is_birthday_today
+
+# Authentication Routes
+@api_router.post("/auth/login", response_model=LoginResponse)
+async def login(request: LoginRequest):
+    # For this gift app, we'll use a special password: "memories2024"
+    if request.password != "memories2024":
+        raise HTTPException(status_code=401, detail="Invalid password")
+    
+    # Check if user exists
+    user = await db.users.find_one({"password_hash": hash_password(request.password)})
+    
+    if not user:
+        # Create new user on first login
+        user_data = {
+            "id": str(uuid.uuid4()),
+            "password_hash": hash_password(request.password),
+            "birthday": "08/23/2013",
+            "created_at": datetime.now(timezone.utc),
+            "theme_preference": "pink",
+            "total_memories_count": 0
+        }
+        await db.users.insert_one(user_data)
+        user = user_data
+    
+    token = create_token(user["id"])
+    days_until, is_birthday = calculate_birthday_countdown(user["birthday"])
+    
+    return LoginResponse(
+        token=token,
+        user_id=user["id"],
+        birthday_countdown=days_until,
+        is_birthday_today=is_birthday
+    )
+
+# Memory Routes
+@api_router.post("/memories", response_model=Memory)
+async def create_memory(request: MemoryCreate, current_user: User = Depends(get_current_user)):
+    memory_data = request.dict()
+    memory_data["user_id"] = current_user.id
+    memory_data["id"] = str(uuid.uuid4())
+    memory_data["created_at"] = datetime.now(timezone.utc)
+    
+    await db.memories.insert_one(memory_data)
+    
+    # Update user's memory count
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$inc": {"total_memories_count": 1}}
+    )
+    
+    return Memory(**memory_data)
+
+@api_router.post("/memories/upload-photo")
+async def upload_photo(
+    file: UploadFile = File(...),
+    emoji_tags: str = Form(""),
+    is_private: str = Form("false"),
+    current_user: User = Depends(get_current_user)
+):
+    if not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File must be an image")
+    
+    # Generate unique filename
+    file_extension = file.filename.split(".")[-1]
+    filename = f"{uuid.uuid4()}.{file_extension}"
+    file_path = UPLOAD_DIR / "photos" / filename
+    
+    # Save file
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    # Create memory record
+    memory_data = {
+        "id": str(uuid.uuid4()),
+        "user_id": current_user.id,
+        "type": "photo",
+        "file_path": f"/uploads/photos/{filename}",
+        "emoji_tags": emoji_tags.split(",") if emoji_tags else [],
+        "is_private": is_private.lower() == "true",
+        "created_at": datetime.now(timezone.utc)
+    }
+    
+    await db.memories.insert_one(memory_data)
+    
+    # Update user's memory count
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$inc": {"total_memories_count": 1}}
+    )
+    
+    return {"message": "Photo uploaded successfully", "memory_id": memory_data["id"]}
+
+@api_router.post("/memories/upload-audio")
+async def upload_audio(
+    file: UploadFile = File(...),
+    emoji_tags: str = Form(""),
+    current_user: User = Depends(get_current_user)
+):
+    if not file.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="File must be audio")
+    
+    # Generate unique filename
+    file_extension = file.filename.split(".")[-1] if "." in file.filename else "webm"
+    filename = f"{uuid.uuid4()}.{file_extension}"
+    file_path = UPLOAD_DIR / "audio" / filename
+    
+    # Save file
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    # Create memory record
+    memory_data = {
+        "id": str(uuid.uuid4()),
+        "user_id": current_user.id,
+        "type": "voice",
+        "file_path": f"/uploads/audio/{filename}",
+        "emoji_tags": emoji_tags.split(",") if emoji_tags else [],
+        "is_private": False,
+        "created_at": datetime.now(timezone.utc)
+    }
+    
+    await db.memories.insert_one(memory_data)
+    
+    # Update user's memory count
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$inc": {"total_memories_count": 1}}
+    )
+    
+    return {"message": "Audio uploaded successfully", "memory_id": memory_data["id"]}
+
+@api_router.get("/memories", response_model=List[Memory])
+async def get_memories(current_user: User = Depends(get_current_user)):
+    memories = await db.memories.find({"user_id": current_user.id, "is_private": False}).to_list(1000)
+    return [Memory(**memory) for memory in memories]
+
+@api_router.get("/memories/photos")
+async def get_photos(current_user: User = Depends(get_current_user)):
+    photos = await db.memories.find({
+        "user_id": current_user.id,
+        "type": "photo",
+        "is_private": False
+    }).to_list(1000)
+    return photos
+
+# Journal Routes
+@api_router.post("/journal/verify-pin")
+async def verify_journal_pin(request: PinVerify, current_user: User = Depends(get_current_user)):
+    # PIN is birthday: 0823
+    if request.pin != "0823":
+        raise HTTPException(status_code=401, detail="Invalid PIN")
+    return {"message": "PIN verified"}
+
+@api_router.post("/journal", response_model=JournalEntry)
+async def create_journal_entry(request: JournalCreate, current_user: User = Depends(get_current_user)):
+    if request.pin != "0823":
+        raise HTTPException(status_code=401, detail="Invalid PIN")
+    
+    entry_data = {
+        "id": str(uuid.uuid4()),
+        "user_id": current_user.id,
+        "content": request.content,
+        "created_at": datetime.now(timezone.utc)
+    }
+    
+    await db.journal_entries.insert_one(entry_data)
+    return JournalEntry(**entry_data)
+
+@api_router.get("/journal", response_model=List[JournalEntry])
+async def get_journal_entries(pin: str, current_user: User = Depends(get_current_user)):
+    if pin != "0823":
+        raise HTTPException(status_code=401, detail="Invalid PIN")
+    
+    entries = await db.journal_entries.find({"user_id": current_user.id}).to_list(1000)
+    return [JournalEntry(**entry) for entry in entries]
+
+# User Routes
+@api_router.get("/user/dashboard")
+async def get_dashboard(current_user: User = Depends(get_current_user)):
+    user = await db.users.find_one({"id": current_user.id})
+    days_until, is_birthday = calculate_birthday_countdown(user["birthday"])
+    
+    return {
+        "total_memories": user.get("total_memories_count", 0),
+        "birthday_countdown": days_until,
+        "is_birthday_today": is_birthday,
+        "theme": user.get("theme_preference", "pink")
+    }
+
+@api_router.put("/user/theme")
+async def update_theme(request: ThemeUpdate, current_user: User = Depends(get_current_user)):
+    await db.users.update_one(
+        {"id": current_user.id},
+        {"$set": {"theme_preference": request.theme}}
+    )
+    return {"message": "Theme updated successfully"}
+
+# Include the router
 app.include_router(api_router)
 
 app.add_middleware(
