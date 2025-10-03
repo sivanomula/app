@@ -78,20 +78,35 @@ const LoginPage = ({ onLogin }) => {
 
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="text-left">
+              <label htmlFor="username" className="block text-sm font-semibold mb-2 text-primary">
+                Username 👤
+              </label>
+              <Input
+                id="username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Choose your username..."
+                className="glass-effect border-primary/30 focus:border-primary text-center text-lg h-12"
+                data-testid="login-username-input"
+              />
+            </div>
+            
+            <div className="text-left">
               <label htmlFor="password" className="block text-sm font-semibold mb-2 text-primary">
-                Enter your special password 🔑
+                Password 🔑
               </label>
               <Input
                 id="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Your secret key to memories..."
+                placeholder="Create your password..."
                 className="glass-effect border-primary/30 focus:border-primary text-center text-lg h-12"
                 data-testid="login-password-input"
               />
               <p className="text-xs opacity-60 mt-2 italic">
-                📝 Hint: It's something about memories and the current year!
+                💡 New users: Just enter your desired username and password to create an account!
               </p>
             </div>
 
