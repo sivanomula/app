@@ -326,10 +326,24 @@ async def get_dashboard(current_user: User = Depends(get_current_user)):
     days_until, is_birthday = calculate_birthday_countdown(user["birthday"])
     
     return {
+        "user_id": user["id"],
+        "username": user["username"],
         "total_memories": user.get("total_memories_count", 0),
         "birthday_countdown": days_until,
         "is_birthday_today": is_birthday,
-        "theme": user.get("theme_preference", "pink")
+        "theme": user.get("theme_preference", "pink"),
+        "birthday": user["birthday"],
+        "created_at": user["created_at"]
+    }
+
+@api_router.get("/user/profile")
+async def get_user_profile(current_user: User = Depends(get_current_user)):
+    user = await db.users.find_one({"id": current_user.id})
+    return {
+        "user_id": user["id"],
+        "username": user["username"],
+        "theme": user.get("theme_preference", "pink"),
+        "total_memories": user.get("total_memories_count", 0)
     }
 
 @api_router.put("/user/theme")
