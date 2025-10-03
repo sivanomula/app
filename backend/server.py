@@ -21,10 +21,22 @@ import base64
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+# MongoDB connection with SSL settings
 mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+try:
+    client = AsyncIOMotorClient(
+        mongo_url,
+        serverSelectionTimeoutMS=5000,  # 5 second timeout
+        connectTimeoutMS=5000,
+        tls=True,
+        tlsAllowInvalidCertificates=False
+    )
+    db = client[os.environ['DB_NAME']]
+except Exception as e:
+    print(f"MongoDB connection error: {e}")
+    # Fallback to local MongoDB for development
+    client = AsyncIOMotorClient("mongodb://localhost:27017")
+    db = client["memory_jar_fallback"]
 
 # Create the main app
 app = FastAPI()
